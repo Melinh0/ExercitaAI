@@ -353,6 +353,24 @@ class TopicModel:
             )
 
         db.session.commit()
+        TopicModel._espelhar_json(user, topic_name, data)
+
+    @staticmethod
+    def _espelhar_json(user, topic_name, data):
+        """Regrava o JSON do tópico para mantê-lo em sincronia com o banco."""
+        caminho = TopicModel.get_json_path(user, topic_name)
+        if caminho is None:
+            return
+        try:
+            os.makedirs(os.path.dirname(caminho), exist_ok=True)
+            temporario = f'{caminho}.tmp'
+            with open(temporario, 'w', encoding='utf-8') as arquivo:
+                json.dump(data, arquivo, ensure_ascii=False, indent=2)
+                arquivo.flush()
+                os.fsync(arquivo.fileno())
+            os.replace(temporario, caminho)
+        except OSError as erro:
+            print(f'Aviso: espelho JSON de {topic_name} não atualizado: {erro}')
 
     @staticmethod
     def _load_json_data(user, topic_name):
