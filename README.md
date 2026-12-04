@@ -146,8 +146,10 @@ API de IA:
 
 Credenciais de Teste
 --------------------
-- Email: yago.costa@aluno.uece.br
-- Senha: yago1234
+Não há credenciais padrão publicadas neste repositório. Para testar o
+sistema, cadastre-se pela própria interface ou defina `TEST_LOGIN_EMAIL` e
+`TEST_LOGIN_PASSWORD` no `.env` (arquivo local, não versionado) antes de
+executar os testes automatizados.
 
 Sondagem de Modelos (Health Check)
 ---------------------------------
@@ -358,7 +360,7 @@ Todas as avaliações utilizam escala INTEIRA de 1 a 10.
 
 1. Informações do Ambiente de Execução
 --------------------------------------
-- Diretório base: /home/yago/QuestionsAplication
+- Diretório base: ExercitaAI
 - Imagens de relatório: images
 - Data e hora do relatório: 30/09/2026 18:53:36
 - Total de endpoints testados: 18

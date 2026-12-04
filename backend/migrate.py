@@ -18,7 +18,7 @@ def sync_env_keys(user):
     if novas:
         user.set_ollama_keys(atuais + novas)
         atualizou = True
-        print(f"{len(novas)} chave(s) OLLAMA_API_KEY do .env adicionada(s) ao usuário Yago.")
+        print(f"{len(novas)} chave(s) OLLAMA_API_KEY do .env adicionada(s) ao usuário {user.email}.")
 
     ocr_key = os.getenv('OCR_SPACE_API_KEY', '')
     if ocr_key:
@@ -29,12 +29,12 @@ def sync_env_keys(user):
         if ocr_key not in ocr_atuais:
             user.set_ocr_keys(ocr_atuais + [ocr_key])
             atualizou = True
-            print("Chave OCR_SPACE_API_KEY do .env adicionada ao usuário Yago.")
+            print(f"Chave OCR_SPACE_API_KEY do .env adicionada ao usuário {user.email}.")
 
     if atualizou:
         db.session.commit()
     else:
-        print("Chaves do .env já cadastradas no usuário Yago.")
+        print(f"Chaves do .env já cadastradas no usuário {user.email}.")
 
 
 def adicionar_colunas_faltantes():
@@ -143,10 +143,13 @@ def migrate():
         reparar_textos_corrompidos()
         remover_contas_de_teste()
 
-        user = User.query.filter_by(email='yago.costa@aluno.uece.br').first()
-        if not user:
-            user = User(username='Yago', email='yago.costa@aluno.uece.br')
-            user.set_password('yago1234')
+        test_email = os.getenv('TEST_LOGIN_EMAIL', '').strip()
+        test_password = os.getenv('TEST_LOGIN_PASSWORD', '').strip()
+
+        user = User.query.filter_by(email=test_email).first() if test_email else None
+        if user is None and test_email and test_password:
+            user = User(username='Teste', email=test_email)
+            user.set_password(test_password)
             ollama_key = os.getenv('OLLAMA_API_KEY', '')
             ocr_key = os.getenv('OCR_SPACE_API_KEY', '')
             ollama_keys = [k.strip() for k in ollama_key.split(',') if k.strip()]
@@ -156,10 +159,20 @@ def migrate():
                 user.set_ocr_keys([ocr_key])
             db.session.add(user)
             db.session.commit()
-            print("Usuário Yago criado.")
-        else:
-            print("Usuário Yago já existe.")
+            print("Usuário de teste criado.")
+        elif user is not None:
+            print("Usuário de teste já existe.")
             sync_env_keys(user)
+        else:
+            user = User.query.first()
+            if user is None:
+                print(
+                    "Nenhum usuário encontrado e TEST_LOGIN_EMAIL/TEST_LOGIN_PASSWORD "
+                    "não configurados no .env; pulando migração de conteúdo do usuário."
+                )
+                print("Migração concluída.")
+                return
+            print(f"Usando usuário existente {user.email} para migração de conteúdo.")
 
         TopicModel.create_user_dirs(user)
 
