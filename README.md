@@ -264,11 +264,11 @@ falhar, tenta extrair notas via prosa, tabela markdown e re-extração via LLM
 secundário. Todas as notas são clampadas para [1, 10].
 
 Cada nota pareada (SEM RAG vs COM RAG) é a MEDIANA de
-3 chamadas independentes do juiz
+7 chamadas independentes do juiz
 (temperature=0.0). A mesma mediana é aplicada às duas respostas, sem qualquer
 preferência de direção — o ruído amostral do juiz é reduzido sem viés em favor
 do RAG. A auto-consistência da seção 7b também mede medianas de
-3 chamadas por execução.
+7 chamadas por execução.
 
 Se o contexto RAG estiver vazio, o juiz é instruído a avaliar pelo mérito
 intrínseco das respostas, sem penalizar por material ausente. Casos em que o
