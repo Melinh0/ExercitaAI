@@ -245,6 +245,10 @@ def delete_topic(topic_name):
     from flask import jsonify
 
     try:
+        # Primeiro o registro e o espelho JSON (fonte da verdade): se a
+        # remoção falhar, nada é alterado e as pastas continuam intactas.
+        TopicModel.delete_topic(current_user, topic_name)
+
         pastas = [
             TopicModel.get_images_folder(current_user, topic_name),
             TopicModel.get_whiteboards_folder(current_user, topic_name),
@@ -254,9 +258,13 @@ def delete_topic(topic_name):
 
         for folder in pastas:
             if folder and os.path.exists(folder):
-                shutil.rmtree(folder)
-
-        TopicModel.delete_topic(current_user, topic_name)
+                try:
+                    shutil.rmtree(folder)
+                except OSError as erro:
+                    logger.warning(
+                        f"Pasta '{folder}' do tópico '{topic_name}' não pôde "
+                        f"ser removida: {erro}"
+                    )
 
         try:
             if not remove_topic_vectors(topic_name, user_id=current_user.id):

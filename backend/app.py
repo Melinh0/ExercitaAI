@@ -12,6 +12,7 @@ from models.user_model import db, User
 from models.topic_model import (
     TopicModel,
     migrar_conteudo_legado,
+    sincronizar_jsons_faltantes,
     importar_respostas_legadas,
 )
 from controllers.api_controller import api_bp
@@ -108,6 +109,7 @@ with app.app_context():
     event.listen(User, 'after_delete', _remover_pasta_do_usuario)
     _reconciliar_pastas_e_registros()
     migrar_conteudo_legado()
+    sincronizar_jsons_faltantes()
     importar_respostas_legadas()
 
 if __name__ == '__main__':

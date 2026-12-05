@@ -487,42 +487,91 @@ class TopicModel:
 
     @staticmethod
     def rename_topic(user, old_safe, new_safe):
+        """Renomeia o tópico sem deixar JSON órfão nem espelho desatualizado.
+
+        Ordem segura: move as pastas (com desfazer automático em caso de
+        falha), remove o JSON antigo, grava o novo nome no banco e só então
+        regenera o espelho do novo nome a partir do banco. Se algo falhar
+        antes do commit, pastas e JSON são restaurados; se a regeneração
+        falhar depois do commit, a próxima inicialização recria o espelho.
+        """
         caminho_antigo = TopicModel.get_json_path(user, old_safe)
         caminho_novo = TopicModel.get_json_path(user, new_safe)
         travas = [_trava_do_topico(c) for c in sorted({caminho_antigo, caminho_novo})]
         for trava in travas:
             trava.acquire()
+        movidas = []
+        conteudo_antigo = None
         try:
-            old_img = TopicModel.get_images_folder(user, old_safe)
-            new_img = TopicModel.get_images_folder(user, new_safe)
-            if os.path.exists(old_img):
-                shutil.move(old_img, new_img)
-            old_wb = TopicModel.get_whiteboards_folder(user, old_safe)
-            new_wb = TopicModel.get_whiteboards_folder(user, new_safe)
-            if os.path.exists(old_wb):
-                shutil.move(old_wb, new_wb)
-            old_q = TopicModel.get_questions_folder(user, old_safe)
-            new_q = TopicModel.get_questions_folder(user, new_safe)
-            if os.path.exists(old_q):
-                shutil.move(old_q, new_q)
-            old_mat = TopicModel.get_material_folder(user, old_safe)
-            new_mat = TopicModel.get_material_folder(user, new_safe)
-            if os.path.exists(old_mat):
-                if os.path.exists(new_mat):
-                    shutil.rmtree(new_mat, ignore_errors=True)
-                os.makedirs(os.path.dirname(new_mat), exist_ok=True)
-                shutil.move(old_mat, new_mat)
-            old_json = TopicModel.get_json_path(user, old_safe)
-            new_json = TopicModel.get_json_path(user, new_safe)
-            if os.path.exists(old_json):
-                shutil.move(old_json, new_json)
+            def desfazer_pastas():
+                for destino, origem in reversed(movidas):
+                    try:
+                        if os.path.exists(destino) and not os.path.exists(origem):
+                            os.makedirs(os.path.dirname(origem), exist_ok=True)
+                            shutil.move(destino, origem)
+                    except OSError:
+                        pass
+
+            pares = [
+                (TopicModel.get_images_folder(user, old_safe),
+                 TopicModel.get_images_folder(user, new_safe), False),
+                (TopicModel.get_whiteboards_folder(user, old_safe),
+                 TopicModel.get_whiteboards_folder(user, new_safe), False),
+                (TopicModel.get_questions_folder(user, old_safe),
+                 TopicModel.get_questions_folder(user, new_safe), False),
+                (TopicModel.get_material_folder(user, old_safe),
+                 TopicModel.get_material_folder(user, new_safe), True),
+            ]
+            for origem, destino, substituir in pares:
+                if origem is None or destino is None or not os.path.exists(origem):
+                    continue
+                if substituir and os.path.exists(destino):
+                    shutil.rmtree(destino, ignore_errors=True)
+                os.makedirs(os.path.dirname(destino), exist_ok=True)
+                shutil.move(origem, destino)
+                movidas.append((destino, origem))
+
             topico = TopicModel._linha_topico(user, old_safe)
-            if topico is not None:
-                topico.nome = new_safe
-                db.session.commit()
+
+            if os.path.exists(caminho_antigo):
+                with open(caminho_antigo, 'r', encoding='utf-8') as arquivo:
+                    conteudo_antigo = arquivo.read()
+
+            if topico is None:
+                # Sem registro no banco o JSON é a única cópia: mova-o por último.
+                if conteudo_antigo is not None:
+                    if os.path.exists(caminho_novo):
+                        raise OSError(f'Já existe espelho JSON em {caminho_novo}.')
+                    os.makedirs(os.path.dirname(caminho_novo), exist_ok=True)
+                    shutil.move(caminho_antigo, caminho_novo)
+                return True, "OK"
+
+            if conteudo_antigo is not None:
+                # Remove o espelho antigo ANTES do commit: um JSON no nome novo
+                # junto com o registro no nome antigo viraria tópico duplicado
+                # na próxima importação de conteúdo legado.
+                os.remove(caminho_antigo)
+
+            topico.nome = new_safe
+            db.session.commit()
+
+            # Regenera o espelho do novo nome a partir do banco (fonte da verdade).
+            try:
+                dados = TopicModel._carregar_topico(user, new_safe)
+                if dados is not None:
+                    TopicModel._espelhar_json(user, new_safe, dados)
+            except Exception as erro:
+                print(f'Aviso: espelho JSON de {new_safe} não regenerado: {erro}')
             return True, "OK"
         except Exception as e:
             db.session.rollback()
+            desfazer_pastas()
+            if conteudo_antigo is not None and not os.path.exists(caminho_antigo):
+                try:
+                    with open(caminho_antigo, 'w', encoding='utf-8') as arquivo:
+                        arquivo.write(conteudo_antigo)
+                except OSError:
+                    pass
             return False, str(e)
         finally:
             for trava in reversed(travas):
@@ -530,15 +579,30 @@ class TopicModel:
 
     @staticmethod
     def delete_topic(user, topic_name):
+        """Apaga o tópico sem deixar espelho JSON órfão.
+
+        O espelho é removido **antes** do registro: se a remoção do arquivo
+        falhar, nada no banco é alterado (um JSON órfão seria reimportado como
+        tópico novo na próxima inicialização). Se o registro não existir, o
+        JSON residual é limpo mesmo assim.
+        """
         topico = TopicModel._linha_topico(user, topic_name)
         removido = topico is not None
+        json_path = TopicModel.get_json_path(user, topic_name)
+        if json_path is not None and os.path.exists(json_path):
+            with _trava_do_topico(json_path):
+                try:
+                    os.remove(json_path)
+                except OSError as erro:
+                    if removido:
+                        raise OSError(
+                            f'Não foi possível remover o espelho JSON do tópico '
+                            f"'{topic_name}': {erro}"
+                        ) from erro
+                    return False
         if topico is not None:
             db.session.delete(topico)
             db.session.commit()
-        json_path = TopicModel.get_json_path(user, topic_name)
-        if os.path.exists(json_path):
-            with _trava_do_topico(json_path):
-                os.remove(json_path)
         return removido
 
     @staticmethod
@@ -805,6 +869,92 @@ def migrar_conteudo_legado():
         f"{ignorados} já existente(s), {com_erro} erro(s)."
     )
     return migrados
+
+
+def _espelho_divergente(caminho, dados_banco):
+    """Indica se o JSON em ``caminho`` deixou de refletir ``dados_banco``.
+
+    O banco é a fonte da verdade e o JSON é apenas o espelho. Chaves ausentes
+    no arquivo são comparadas com os padrões de leitura do código (``[]`` /
+    ``None``), para não regravar espelhos que só não trazem chaves vazias.
+    """
+    if not os.path.exists(caminho):
+        return True
+    try:
+        with open(caminho, 'r', encoding='utf-8') as arquivo:
+            dados_json = json.load(arquivo)
+    except (OSError, ValueError):
+        return True
+    if isinstance(dados_json, list):
+        dados_json = {'items': dados_json}
+    if not isinstance(dados_json, dict):
+        return True
+    padrao = {
+        'items': [],
+        'notes': [],
+        'study_strategy': None,
+        'generated_questions_sessions': [],
+    }
+    esperado = dict(padrao)
+    esperado.update(dados_banco or {})
+    encontrado = dict(padrao)
+    encontrado.update(dados_json)
+    return any(
+        esperado.get(chave) != encontrado.get(chave)
+        for chave in set(esperado) | set(encontrado)
+    )
+
+
+def sincronizar_jsons_faltantes():
+    """Cria/regrava os espelhos ``topic.json`` a partir do banco.
+
+    O SQLite é a fonte da verdade e **nunca é alterado** aqui: esta rotina só
+    consulta os tópicos e escreve arquivos JSON em
+    ``data/users/<usuario>/topics/``.
+
+    * Tópico sem espelho → o JSON é criado.
+    * Espelho divergente → é regravado com o conteúdo do banco, preservando o
+      arquivo anterior em ``topic.json.bak``.
+
+    Idempotente: nas execuções seguintes não há nada a fazer. Retorna
+    ``(criados, regravados, erros)``.
+    """
+    criados = 0
+    regravados = 0
+    erros = 0
+    for usuario in User.query.all():
+        for topico in Topic.query.filter_by(user_id=usuario.id).all():
+            try:
+                caminho = TopicModel.get_json_path(usuario, topico.nome)
+                if caminho is None:
+                    continue
+                dados_banco = TopicModel._carregar_topico(usuario, topico.nome)
+                if dados_banco is None or not _espelho_divergente(
+                    caminho, dados_banco
+                ):
+                    continue
+                existia = os.path.exists(caminho)
+                if existia:
+                    shutil.copy2(caminho, caminho + '.bak')
+                TopicModel._espelhar_json(usuario, topico.nome, dados_banco)
+                if not os.path.exists(caminho):
+                    raise OSError(f'falha ao gravar o espelho {caminho}')
+                if existia:
+                    regravados += 1
+                else:
+                    criados += 1
+            except Exception as erro:
+                erros += 1
+                print(
+                    f"Erro ao sincronizar JSON do tópico "
+                    f"'{topico.nome}': {erro}"
+                )
+    if criados or regravados or erros:
+        print(
+            f"Sincronização JSON (espelho do banco): {criados} criado(s), "
+            f"{regravados} regravado(s), {erros} erro(s)."
+        )
+    return criados, regravados, erros
 
 
 def importar_respostas_legadas():
