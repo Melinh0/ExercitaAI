@@ -200,7 +200,7 @@ Filtro de Modelos de Visão
 Modelos sem suporte a imagem são excluídos automaticamente dos testes que
 enviam imagens. A lista é configurável via TEST_VISION_MODELS_BLOCKLIST
 (default: gpt-oss:120b,:nemotron-3-ultra). Modelos listados são removidos de:
-- Avaliação pareada (evaluate_models)
+- Avaliação de respostas (evaluate_models)
 - Benchmark de tempo (benchmark_models)
 - Teste de impacto do RAG (test_rag_impact)
 - Testes de endpoints e funcionalidades que dependem de visão
@@ -218,8 +218,10 @@ O gráfico `images/bar_chart_models.png` mostra os dois modos lado a lado.
 
 Isolamento do Juiz (no_rag=True)
 --------------------------------
-Todas as chamadas ao juiz (avaliação pareada e RAG impact) usam no_rag=True, que
-faz o llm_api ignorar o retrieval do Chroma e não injetar exemplos.
+Todas as chamadas ao juiz (avaliação de qualidade e experimento do RAG) usam
+no_rag=True, que faz o llm_api ignorar o retrieval do Chroma e não injetar
+exemplos. Cada resposta é avaliada isoladamente, uma por vez, sem comparação
+par a par, conforme o protocolo descrito no TCC.
 
 Tópicos de Teste Dual (Funcionalidades)
 ---------------------------------------
@@ -263,9 +265,10 @@ O juiz usa até 3 tentativas com prompts progressivamente diferentes e, se
 falhar, tenta extrair notas via prosa, tabela markdown e re-extração via LLM
 secundário. Todas as notas são clampadas para [1, 10].
 
-Cada nota pareada (SEM RAG vs COM RAG) é a MEDIANA de
+Cada nota do experimento do RAG é a MEDIANA de
 7 chamadas independentes do juiz
-(temperature=0.0). A mesma mediana é aplicada às duas respostas, sem qualquer
+(temperature=0.0), com a resposta SEM RAG e a resposta COM RAG avaliadas
+isoladamente, uma por vez. A mesma mediana é aplicada às duas respostas, sem qualquer
 preferência de direção — o ruído amostral do juiz é reduzido sem viés em favor
 do RAG. A auto-consistência da seção 7b também mede medianas de
 7 chamadas por execução.
