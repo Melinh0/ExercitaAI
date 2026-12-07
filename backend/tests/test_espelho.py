@@ -1,41 +1,16 @@
-# -*- coding: utf-8 -*-
-"""Teste de sincronização entre o espelho JSON e o banco SQLite.
-
-Fluxo coberto (pontos de escrita reais da aplicação):
-
-1. cadastro e login de um usuário descartável;
-2. criação de tópico          -> POST /api/topics
-3. nota no tópico             -> POST /topic/<t>/notes
-4. sessão de respostas        -> POST /save_answers
-5. exclusão do tópico         -> POST /topic/<t>/delete
-
-Após cada escrita, o espelho ``data/users/<usuario>/topics/<t>.json`` é
-comparado com ``TopicModel._carregar_topico`` (SQLite, fonte da verdade),
-usando a própria definição de divergência do código
-(``_espelho_divergente``) e uma comparação profunda normalizando as chaves
-padrão. Ao final, usuário, tópico e espelho são removidos.
-
-Os arquivos do teste ficam em um diretório temporário (``BASE_DIR`` é
-redirecionado após o startup), então os dados reais não são tocados; apenas
-a linha do usuário descartável é criada e apagada no banco.
-
-Execução (a partir de ``backend/``):
-
-    python -X utf8 test_espelho.py
-"""
 import json
 import os
 import shutil
 import sys
 import tempfile
 
-BACKEND = os.path.dirname(os.path.abspath(__file__))
+BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, BACKEND)
 os.chdir(BACKEND)
 
-import app as app_modulo  # noqa: E402  (executa o startup: backfill idempotente)
-from models.user_model import db, User  # noqa: E402
-from models.topic_model import TopicModel, _espelho_divergente  # noqa: E402
+import app as app_modulo
+from models.user_model import db, User
+from models.topic_model import TopicModel, _espelho_divergente
 
 PADRAO = {
     'items': [],
@@ -59,7 +34,6 @@ def normalizar(dados):
 
 
 def conferir(etapa, comparar_bruto):
-    """Compara o espelho com o banco e registra o resultado da etapa."""
     with app_modulo.app.app_context():
         usuario = User.query.filter_by(email=EMAIL).first()
         if usuario is None:
@@ -109,7 +83,6 @@ def principal():
     cliente = app_modulo.app.test_client()
 
     try:
-        # 1. cadastro e login do usuário descartável
         resp = cliente.post('/auth/register', json={
             'username': NOME_USUARIO,
             'email': EMAIL,
@@ -128,18 +101,14 @@ def principal():
             return 1
         print(f'[OK] login: HTTP {resp.status_code}')
 
-        # 2. criação do tópico
         resp = cliente.post('/api/topics', data={'nome': TOPICO_ESPERADO})
         corpo = resp.get_json() or {}
         if resp.status_code != 200 or not corpo.get('success'):
             falhas.append(f'criar tópico: HTTP {resp.status_code} {corpo}')
             print('[FALHOU] criação do tópico')
             return 1
-        # Na criação o espelho nasce com {"items": []}; a comparação profunda
-        # normaliza as chaves padrão (mesmo critério de _espelho_divergente).
         conferir('apos criar topico', comparar_bruto=False)
 
-        # 3. nota no tópico (add_note grava no banco e espelha)
         resp = cliente.post(
             f'/topic/{TOPICO_ESPERADO}/notes',
             json={'text': 'nota escrita pelo teste de espelho'},
@@ -151,7 +120,6 @@ def principal():
             print(f'[OK] nota: HTTP {resp.status_code}')
         conferir('apos adicionar nota', comparar_bruto=True)
 
-        # 4. sessão de respostas (save_answers grava no banco e espelha)
         resp = cliente.post('/save_answers', json={
             'topic': TOPICO_ESPERADO,
             'session_data': {
@@ -166,7 +134,6 @@ def principal():
             print(f'[OK] save_answers: HTTP {resp.status_code}')
         conferir('apos save_answers', comparar_bruto=True)
 
-        # 5. exclusão do tópico não pode deixar espelho órfão
         resp = cliente.post(f'/topic/{TOPICO_ESPERADO}/delete')
         with app_modulo.app.app_context():
             usuario = User.query.filter_by(email=EMAIL).first()
@@ -184,7 +151,6 @@ def principal():
 
         cliente.post('/auth/logout')
     finally:
-        # limpeza: apaga a linha do usuário (o evento after_delete remove a pasta)
         with app_modulo.app.app_context():
             usuario = User.query.filter_by(email=EMAIL).first()
             if usuario is not None:
