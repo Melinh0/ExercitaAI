@@ -1064,17 +1064,17 @@ Formato ADR (\emph{Architecture Decision Record}) enxuto, conforme \cite{nygard_
 
 \textbf{Consequências.} Reinício do \emph{backend} reinicia o estado de tarefas; padrão prevalece para novos endpoints pesados.
 
-\subsection{AD-09 --- Persistência em SQLite (WAL) com JSON legado congelado}
+\subsection{AD-09 --- Persistência em SQLite (WAL) com espelho JSON sincronizado}
 
-\textbf{Contexto.} O conteúdo era gravado em JSON por tópico: leitura-modificação-escrita sem bloqueio e sem integridade referencial.
+\textbf{Contexto.} O conteúdo era gravado em JSON por tópico: leitura-modificação-escrita sem bloqueio e sem integridade referencial; após a migração para o SQLite, os arquivos antigos precisavam continuar existindo.
 
-\textbf{Decisão.} Tabelas em SQLite (modo WAL) com chaves estrangeiras para \texttt{\seqcod{user}}; arquivos JSON antigos mantidos como \emph{backup} congelado e importados na subida.
+\textbf{Decisão.} Tabelas em SQLite (modo WAL) com chaves estrangeiras para \texttt{\seqcod{user}} como fonte da verdade; cada tópico mantém um espelho \texttt{\seqcod{topic.json}} regravado a cada commit, com escrita atômica (\texttt{\seqcod{tmp}} + \texttt{\seqcod{fsync}} + \texttt{\seqcod{os.replace}}) e trava por tópico; na subida, rotina idempotente recria ou regrava espelhos ausentes ou divergentes, preservando o anterior em \texttt{\seqcod{.bak}}.
 
-\textbf{Alternativas.} PostgreSQL; manter JSON.
+\textbf{Alternativas.} PostgreSQL; manter o JSON como fonte da verdade; descartar o espelho.
 
-\textbf{Justificativa.} Transações, integridade referencial e migração idempotente \cite{sqlite_2024}; justificativa de engenharia.
+\textbf{Justificativa.} Transações, integridade referencial e migração idempotente \cite{sqlite_2024}; o espelho preserva a compatibilidade com leitores legados sem dividir a fonte da verdade; justificativa de engenharia.
 
-\textbf{Consequências.} O sistema exige \texttt{\seqcod{migrate.py}} na subida (feito no CMD do Docker).
+\textbf{Consequências.} O sistema exige \texttt{\seqcod{migrate.py}} na subida (feito no CMD do Docker); o JSON é cópia de compatibilidade, não backup, e as leituras vêm sempre do SQLite; a trava por \texttt{RLock} vale para o processo único atual, e múltiplos workers exigiriam trava entre processos; a sincronia é coberta pelo teste \texttt{\seqcod{backend/tests/test\_espelho.py}}.
 
 \subsection{AD-10 --- Markdown + KaTeX com camada de reparo de LaTeX}
 

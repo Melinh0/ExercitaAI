@@ -829,13 +829,13 @@ Formato ADR enxuto, conforme Nygard (2011) e atributos de qualidade conforme Bas
 - **Justificativa.** Escopo de usuário único com volume baixo: fila externa adicionaria operação sem benefício proporcional — Sommerville (2015) (simplicidade/alinhamento de arquitetura); justificativa de engenharia.
 - **Consequências.** Reinício do backend reinicia o estado de tarefas; padrão prevalece para novos endpoints pesados.
 
-### AD-09 — Persistência em SQLite (WAL) com JSON legado congelado
+### AD-09 — Persistência em SQLite (WAL) com espelho JSON sincronizado
 
-- **Contexto.** O conteúdo era gravado em JSON por tópico: leitura-modificação-escrita sem bloqueio, sem integridade referencial.
-- **Decisão.** Tabelas em SQLite (modo WAL) com FKs para `user`; arquivos JSON antigos mantidos como *backup* congelado e importados na subida.
-- **Alternativas.** PostgreSQL; manter JSON.
-- **Justificativa.** Transações, integridade referencial e migração idempotente — SQLite (2024); justificativa de engenharia.
-- **Consequências.** Sistema exige `migrate.py` na subida (feito no CMD do Docker).
+- **Contexto.** O conteúdo era gravado em JSON por tópico: leitura-modificação-escrita sem bloqueio, sem integridade referencial; após a migração para o SQLite, os arquivos antigos precisavam continuar existindo.
+- **Decisão.** Tabelas em SQLite (modo WAL) com FKs para `user` como fonte da verdade; cada tópico mantém um espelho `topic.json` regravado a cada commit, com escrita atômica (`tmp` + `fsync` + `os.replace`) e trava por tópico; na subida, rotina idempotente recria ou regrava espelhos ausentes ou divergentes, preservando o anterior em `.bak`.
+- **Alternativas.** PostgreSQL; manter o JSON como fonte da verdade; descartar o espelho.
+- **Justificativa.** Transações, integridade referencial e migração idempotente — SQLite (2024); o espelho preserva a compatibilidade com leitores legados sem dividir a fonte da verdade; justificativa de engenharia.
+- **Consequências.** Sistema exige `migrate.py` na subida (feito no CMD do Docker); o JSON é cópia de compatibilidade, não backup, e as leituras vêm sempre do SQLite; a trava por `RLock` vale para o processo único atual, e múltiplos workers exigiriam trava entre processos; a sincronia é coberta pelo teste `backend/tests/test_espelho.py`.
 
 ### AD-10 — Markdown + KaTeX com camada de reparo de LaTeX
 
