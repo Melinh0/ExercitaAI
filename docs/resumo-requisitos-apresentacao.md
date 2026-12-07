@@ -30,7 +30,7 @@ Cada item traz racional, referência (ou a marca explícita de *justificativa de
 | AD-01 | Três componentes independentes (frontend / backend / serviço de IA) por HTTP | Monolítico com LLM embutido |
 | AD-05 | ChromaDB com metadados por coleção | FAISS/pgvector |
 | AD-07 | Ollama + registro de 6 provedores externos (`provedor/modelo`) | API única fechada |
-| AD-09 | SQLite (WAL) com chaves estrangeiras como fonte da verdade; espelho JSON regravado a cada commit e backfill na subida | Manter JSON como fonte da verdade |
+| AD-09 | SQLite (WAL) com chaves estrangeiras como fonte da verdade; espelho JSON regravado a cada commit e backfill na subida; trava por tópico em duas camadas (RLock entre threads, lock de arquivo entre processos) | Manter JSON como fonte da verdade; trava só em memória |
 | AD-12 | Avaliação por LLM-as-a-Judge com reserva e mediana | Avaliação humana em escala |
 | AD-08 | Tarefas em *thread* com *polling* (sem fila externa) | Celery/RQ |
 

@@ -832,10 +832,10 @@ Formato ADR enxuto, conforme Nygard (2011) e atributos de qualidade conforme Bas
 ### AD-09 — Persistência em SQLite (WAL) com espelho JSON sincronizado
 
 - **Contexto.** O conteúdo era gravado em JSON por tópico: leitura-modificação-escrita sem bloqueio, sem integridade referencial; após a migração para o SQLite, os arquivos antigos precisavam continuar existindo.
-- **Decisão.** Tabelas em SQLite (modo WAL) com FKs para `user` como fonte da verdade; cada tópico mantém um espelho `topic.json` regravado a cada commit, com escrita atômica (`tmp` + `fsync` + `os.replace`) e trava por tópico; na subida, rotina idempotente recria ou regrava espelhos ausentes ou divergentes, preservando o anterior em `.bak`.
-- **Alternativas.** PostgreSQL; manter o JSON como fonte da verdade; descartar o espelho.
-- **Justificativa.** Transações, integridade referencial e migração idempotente — SQLite (2024); o espelho preserva a compatibilidade com leitores legados sem dividir a fonte da verdade; justificativa de engenharia.
-- **Consequências.** Sistema exige `migrate.py` na subida (feito no CMD do Docker); o JSON é cópia de compatibilidade, não backup, e as leituras vêm sempre do SQLite; a trava por `RLock` vale para o processo único atual, e múltiplos workers exigiriam trava entre processos; a sincronia é coberta pelo teste `backend/tests/test_espelho.py`.
+- **Decisão.** Tabelas em SQLite (modo WAL) com FKs para `user` como fonte da verdade; cada tópico mantém um espelho `topic.json` regravado a cada commit, com escrita atômica (`tmp` + `fsync` + `os.replace`) e trava por tópico em duas camadas (RLock entre threads do processo e lock de arquivo `<tópico>.json.lock` entre processos, via `msvcrt` no Windows e `fcntl` no Linux); na subida, rotina idempotente recria ou regrava espelhos ausentes ou divergentes, preservando o anterior em `.bak`.
+- **Alternativas.** PostgreSQL; manter o JSON como fonte da verdade; descartar o espelho; trava de exclusão apenas em memória (`RLock`).
+- **Justificativa.** Transações, integridade referencial e migração idempotente — SQLite (2024); o espelho preserva a compatibilidade com leitores legados sem dividir a fonte da verdade; o lock de arquivo é liberado pelo próprio sistema operacional se o processo morrer, o que evita travas órfãs; justificativa de engenharia.
+- **Consequências.** Sistema exige `migrate.py` na subida (feito no CMD do Docker); o JSON é cópia de compatibilidade, não backup, e as leituras vêm sempre do SQLite; os arquivos `.lock` permanecem na pasta de tópicos e nunca são apagados, porque apagá-los romperia a exclusão mútua entre processos; a sincronia é coberta pelo teste `backend/tests/test_espelho.py`.
 
 ### AD-10 — Markdown + KaTeX com camada de reparo de LaTeX
 
