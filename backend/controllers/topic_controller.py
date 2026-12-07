@@ -17,9 +17,11 @@ import json as jsonlib
 topic_bp = Blueprint('topic', __name__)
 logger = logging.getLogger(__name__)
 
-def _get_retrieved_context(topic, query, n_results=5):
+def _get_retrieved_context(user_id, topic, query, n_results=5, ollama_keys=None):
     try:
-        retrieved = retrieve_context(current_user.id, topic, query, n_results)
+        retrieved = retrieve_context(
+            user_id, topic, query, n_results, ollama_keys=ollama_keys
+        )
         if retrieved:
             return retrieved
     except Exception as e:
