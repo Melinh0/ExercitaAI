@@ -5,6 +5,7 @@ import re
 import shutil
 import sqlite3
 import threading
+import time
 from flask import current_app
 from datetime import datetime
 from werkzeug.exceptions import BadRequest
@@ -30,11 +31,106 @@ CAMPOS_NOTA = {'id', 'image_filename', 'text', 'timestamp'}
 CAMPOS_TOPICO = {'items', 'notes', 'study_strategy', 'generated_questions_sessions'}
 
 
+_travas_thread = threading.local()
+
+
+def _profundidade_do(caminho):
+    contagens = getattr(_travas_thread, 'contagens', None)
+    if contagens is None:
+        contagens = {}
+        _travas_thread.contagens = contagens
+    return contagens
+
+
+def _travar_arquivo(caminho):
+    if not caminho:
+        return None
+    caminho_lock = caminho + '.lock'
+    pasta = os.path.dirname(caminho_lock)
+    if pasta:
+        os.makedirs(pasta, exist_ok=True)
+    arquivo = open(caminho_lock, 'a+b')
+    try:
+        if os.name == 'nt':
+            import msvcrt
+            if os.fstat(arquivo.fileno()).st_size == 0:
+                arquivo.write(b'\0')
+                arquivo.flush()
+            while True:
+                try:
+                    arquivo.seek(0)
+                    msvcrt.locking(arquivo.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.05)
+        else:
+            import fcntl
+            fcntl.flock(arquivo.fileno(), fcntl.LOCK_EX)
+    except BaseException:
+        arquivo.close()
+        raise
+    return arquivo
+
+
+def _destravar_arquivo(arquivo):
+    try:
+        if os.name == 'nt':
+            import msvcrt
+            arquivo.seek(0)
+            msvcrt.locking(arquivo.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(arquivo.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+    finally:
+        arquivo.close()
+
+
+class _TravaTopico:
+    def __init__(self, caminho, rlock):
+        self.caminho = caminho
+        self.rlock = rlock
+        self.arquivo = None
+
+    def acquire(self):
+        self.rlock.acquire()
+        contagens = _profundidade_do(self.caminho)
+        atual = contagens.get(self.caminho, 0)
+        if atual == 0:
+            try:
+                self.arquivo = _travar_arquivo(self.caminho)
+            except BaseException:
+                self.rlock.release()
+                raise
+        contagens[self.caminho] = atual + 1
+
+    def release(self):
+        contagens = _profundidade_do(self.caminho)
+        atual = contagens.get(self.caminho, 0)
+        if atual <= 1:
+            contagens.pop(self.caminho, None)
+            arquivo, self.arquivo = self.arquivo, None
+            if arquivo is not None:
+                _destravar_arquivo(arquivo)
+        else:
+            contagens[self.caminho] = atual - 1
+        self.rlock.release()
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, *argumentos):
+        self.release()
+        return False
+
+
 def _trava_do_topico(caminho):
     with _travas_registro:
         trava = _travas_topicos.get(caminho)
         if trava is None:
-            trava = threading.RLock()
+            trava = _TravaTopico(caminho, threading.RLock())
             _travas_topicos[caminho] = trava
         return trava
 
@@ -859,7 +955,8 @@ def migrar_conteudo_legado():
                     dados = json.load(arquivo)
                 if isinstance(dados, list):
                     dados = {"items": dados}
-                TopicModel._gravar_topico(usuario, nome_topico, dados)
+                with _trava_do_topico(caminho):
+                    TopicModel._gravar_topico(usuario, nome_topico, dados)
                 migrados += 1
             except Exception as erro:
                 com_erro += 1
@@ -934,9 +1031,10 @@ def sincronizar_jsons_faltantes():
                 ):
                     continue
                 existia = os.path.exists(caminho)
-                if existia:
-                    shutil.copy2(caminho, caminho + '.bak')
-                TopicModel._espelhar_json(usuario, topico.nome, dados_banco)
+                with _trava_do_topico(caminho):
+                    if existia:
+                        shutil.copy2(caminho, caminho + '.bak')
+                    TopicModel._espelhar_json(usuario, topico.nome, dados_banco)
                 if not os.path.exists(caminho):
                     raise OSError(f'falha ao gravar o espelho {caminho}')
                 if existia:
